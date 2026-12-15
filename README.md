@@ -75,6 +75,7 @@ The app reads videos from a `Media` folder beside `VideoTestApp.exe`. Subfolders
 | `-Stress` | Plays every video in `Media` once, in alphabetical order by path, then exits. |
 | `-Loop` or `-Stress -Loop` | Plays every video repeatedly until you press **Stop** or close the app. `-Loop` automatically enables stress mode. |
 | `-Loop 10` or `-Stress -Loop 10` | Repeats the videos for 10 minutes (600 seconds), then stops and exits, even mid-video. |
+| `-Seek` (with `-Stress`) | On every file, 5 s in: seeks to 25%, 60% and 10% of the duration, then pauses for 1 s and resumes, 2 s apart. Each action must show a new frame within 2 s, or the file fails. Seek and pause time is excluded from the file's FPS and frame-pacing figures. |
 
 The optional `-Loop` duration is a positive number of minutes; fractional minutes such as `-Loop 0.5` are supported using a decimal point. The limit measures elapsed time from the start of the stress run, including opening videos and time spent paused. An invalid duration produces a warning and disables looping, so the app runs `-Stress` once instead of looping forever.
 
@@ -187,3 +188,9 @@ VideoTestApp.Tests/
 ## Version
 
 0.1.0 – initial version
+
+## Frame pacing in stress logs
+
+Each `PASS` line ends with frame-pacing figures measured from the frames that reached the display surface: `first-frame` (seconds from Play to the first frame), `p50` and `p99` frame interval, `max-gap` (the longest interval) and `max-gap-at` (the clip position where it ended), `gaps>100ms`, `1%-low` FPS (the average FPS of the slowest 1% of frames) and `dropped` (the share of expected frames missing, where the expected rate is the lower of the source FPS and the display refresh rate). With `-Seek`, `seek-steps`, `seek-recovery-max` and `resume-recovery` follow, and every action is logged on a `SEEK` line.
+
+A file also fails when its video freezes: no new frame for 2 s while the playback position keeps advancing.

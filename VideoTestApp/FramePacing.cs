@@ -11,21 +11,32 @@ public sealed record FramePacingSummary(
     double P99IntervalMs,
     double MaxGapMs,
     double OnePercentLowFps,
-    double DroppedPercent)
+    double DroppedPercent,
+    double? MaxGapAtSeconds = null,
+    int LongGaps = 0)
 {
+    /// <summary>Gaps longer than this are counted in <see cref="LongGaps"/>.</summary>
+    public const double LongGapMs = 100;
+
     public override string ToString() => string.Create(CultureInfo.InvariantCulture,
         $"first-frame {(FirstFrameSeconds is double first ? first.ToString("0.00", CultureInfo.InvariantCulture) : "--")}s  " +
         $"p50 {P50IntervalMs:0.0}ms  p99 {P99IntervalMs:0.0}ms  max-gap {MaxGapMs:0}ms  " +
-        $"1%-low {OnePercentLowFps:0.0} FPS  dropped {DroppedPercent:0.0}%");
+        $"1%-low {OnePercentLowFps:0.0} FPS  dropped {DroppedPercent:0.0}%  " +
+        $"max-gap-at {(MaxGapAtSeconds is double at ? at.ToString("0.0", CultureInfo.InvariantCulture) : "--")}s  " +
+        $"gaps>100ms {LongGaps}");
 }
 
 /// <summary>
 /// Records frame times for one file and reports stutter that an average FPS hides: time to first frame,
-/// median and 99th-percentile frame interval, the longest gap, 1% low FPS and the share of expected frames missing.
+/// median and 99th-percentile frame interval, the longest gap and where in the clip it happened, gaps over
+/// 100 ms, 1% low FPS and the share of expected frames missing. <see cref="Break"/> excludes deliberate
+/// interruptions (seek, pause) so they don't count as stutter.
 /// </summary>
 public sealed class FramePacing
 {
     private readonly List<TimeSpan> _frames = new();
+    private readonly List<TimeSpan?> _positions = new();
+    private readonly HashSet<int> _segmentStarts = new();
     private TimeSpan _startedAt;
 
     public int FrameCount => _frames.Count;
@@ -36,10 +47,20 @@ public sealed class FramePacing
     public void Start(TimeSpan now)
     {
         _frames.Clear();
+        _positions.Clear();
+        _segmentStarts.Clear();
         _startedAt = now;
     }
 
-    public void RecordFrame(TimeSpan now) => _frames.Add(now);
+    /// <param name="position">The playback position of the frame, used to report where the longest gap ended.</param>
+    public void RecordFrame(TimeSpan now, TimeSpan? position = null)
+    {
+        _frames.Add(now);
+        _positions.Add(position);
+    }
+
+    /// <summary>The interval up to the next frame is not measured (the app interrupted playback on purpose).</summary>
+    public void Break() => _segmentStarts.Add(_frames.Count);
 
     /// <param name="sourceFps">The file's nominal frame rate, when known.</param>
     /// <param name="refreshHz">The display refresh rate; frames above it can't be shown, so it caps the expected rate.</param>
@@ -51,37 +72,61 @@ public sealed class FramePacing
         }
 
         var first = (_frames[0] - _startedAt).TotalSeconds;
-        if (_frames.Count < 2)
+        var intervals = new List<double>();
+        var spanSeconds = 0.0;
+        var maxGap = 0.0;
+        double? maxGapAt = null;
+        var longGaps = 0;
+        var segmentStart = 0;
+        for (var i = 1; i <= _frames.Count; i++)
         {
-            return new FramePacingSummary(1, first, 0, 0, 0, 0, 0);
+            if (i == _frames.Count || _segmentStarts.Contains(i))
+            {
+                spanSeconds += (_frames[i - 1] - _frames[segmentStart]).TotalSeconds;
+                segmentStart = i;
+                continue;
+            }
+
+            var ms = (_frames[i] - _frames[i - 1]).TotalMilliseconds;
+            intervals.Add(ms);
+            if (ms > FramePacingSummary.LongGapMs)
+            {
+                longGaps++;
+            }
+
+            if (ms > maxGap)
+            {
+                maxGap = ms;
+                maxGapAt = _positions[i]?.TotalSeconds;
+            }
         }
 
-        var intervals = new double[_frames.Count - 1];
-        for (var i = 1; i < _frames.Count; i++)
+        if (intervals.Count == 0)
         {
-            intervals[i - 1] = (_frames[i] - _frames[i - 1]).TotalMilliseconds;
+            return new FramePacingSummary(_frames.Count, first, 0, 0, 0, 0, 0);
         }
 
-        Array.Sort(intervals);
-        var worstCount = Math.Max(1, intervals.Length / 100);
-        var worstMean = intervals.AsSpan(intervals.Length - worstCount).ToArray().Average();
+        var sorted = intervals.ToArray();
+        Array.Sort(sorted);
+        var worstCount = Math.Max(1, sorted.Length / 100);
+        var worstMean = sorted.AsSpan(sorted.Length - worstCount).ToArray().Average();
 
         var expectedFps = sourceFps is double fps && fps > 0 ? Math.Min(fps, refreshHz) : refreshHz;
-        var spanSeconds = (_frames[^1] - _frames[0]).TotalSeconds;
         var dropped = spanSeconds > 0 && expectedFps > 0
-            ? Math.Max(0, 1 - intervals.Length / (spanSeconds * expectedFps)) * 100
+            ? Math.Max(0, 1 - sorted.Length / (spanSeconds * expectedFps)) * 100
             : 0;
 
         return new FramePacingSummary(
             _frames.Count,
             first,
-            Percentile(intervals, 0.50),
-            Percentile(intervals, 0.99),
-            intervals[^1],
+            Percentile(sorted, 0.50),
+            Percentile(sorted, 0.99),
+            maxGap,
             worstMean > 0 ? 1000 / worstMean : 0,
-            dropped);
+            dropped,
+            maxGapAt,
+            longGaps);
     }
-
     // Nearest-rank percentile of an ascending array.
     private static double Percentile(double[] sorted, double fraction) =>
         sorted[Math.Clamp((int)Math.Ceiling(fraction * sorted.Length) - 1, 0, sorted.Length - 1)];

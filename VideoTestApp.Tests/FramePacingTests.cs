@@ -87,16 +87,60 @@ public sealed class FramePacingTests
 
         Assert.Equal(0, summary.Frames);
         Assert.Null(summary.FirstFrameSeconds);
-        Assert.Equal("first-frame --s  p50 0.0ms  p99 0.0ms  max-gap 0ms  1%-low 0.0 FPS  dropped 0.0%",
+        Assert.Equal("first-frame --s  p50 0.0ms  p99 0.0ms  max-gap 0ms  1%-low 0.0 FPS  dropped 0.0%  max-gap-at --s  gaps>100ms 0",
             summary.ToString());
     }
 
     [Fact]
     public void SummaryTextFollowsTheStressLogFormat()
     {
-        var summary = new FramePacingSummary(10, 0.25, 16.7, 33.4, 50, 30, 1.24);
+        var summary = new FramePacingSummary(10, 0.25, 16.7, 33.4, 50, 30, 1.24, 12.34, 2);
 
-        Assert.Equal("first-frame 0.25s  p50 16.7ms  p99 33.4ms  max-gap 50ms  1%-low 30.0 FPS  dropped 1.2%",
+        Assert.Equal("first-frame 0.25s  p50 16.7ms  p99 33.4ms  max-gap 50ms  1%-low 30.0 FPS  dropped 1.2%  max-gap-at 12.3s  gaps>100ms 2",
             summary.ToString());
+    }
+
+    [Fact]
+    public void LongestGapReportsItsPlaybackPositionAndLongGapsAreCounted()
+    {
+        var pacing = new FramePacing();
+        pacing.Start(TimeSpan.Zero);
+        var t = 0.0;
+        for (var i = 0; i < 120; i++)
+        {
+            // Gaps of 150 ms before frame 40 and 120 ms before frame 90; 1/60 s otherwise.
+            t += i == 40 ? 0.150 : i == 90 ? 0.120 : 1 / 60.0;
+            pacing.RecordFrame(TimeSpan.FromSeconds(t), TimeSpan.FromSeconds(10 + t));
+        }
+
+        var summary = pacing.Summarize(sourceFps: 60, refreshHz: 60);
+
+        Assert.Equal(150, summary.MaxGapMs, 3);
+        Assert.Equal(10 + 40 / 60.0 + 0.150, summary.MaxGapAtSeconds!.Value, 3);
+        Assert.Equal(2, summary.LongGaps);
+    }
+
+    [Fact]
+    public void BreakExcludesADeliberateInterruptionFromTheStatistics()
+    {
+        var pacing = new FramePacing();
+        pacing.Start(TimeSpan.Zero);
+        for (var i = 0; i < 60; i++)
+        {
+            pacing.RecordFrame(TimeSpan.FromSeconds(i / 60.0));
+        }
+
+        pacing.Break(); // e.g. a 1 s pause
+        for (var i = 0; i < 60; i++)
+        {
+            pacing.RecordFrame(TimeSpan.FromSeconds(2 + i / 60.0));
+        }
+
+        var summary = pacing.Summarize(sourceFps: 60, refreshHz: 60);
+
+        Assert.Equal(120, summary.Frames);
+        Assert.Equal(1000 / 60.0, summary.MaxGapMs, 3);
+        Assert.Equal(0, summary.LongGaps);
+        Assert.Equal(0, summary.DroppedPercent, 3);
     }
 }

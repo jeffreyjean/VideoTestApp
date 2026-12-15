@@ -64,14 +64,15 @@ public sealed class StressRun : IDisposable
         return CurrentFile;
     }
 
-    public void RecordPass(TimeSpan played, double? sourceFps, double renderedFps, FramePacingSummary? pacing = null)
+    public void RecordPass(TimeSpan played, double? sourceFps, double renderedFps, FramePacingSummary? pacing = null,
+        string? extra = null)
     {
         TotalPassed++;
         _passPassed++;
         var source = sourceFps is double fps ? fps.ToString("0.###") : "--";
         Log($"PASS  {Path.GetFileName(CurrentFile)}  played {played.TotalSeconds:0.0}s  " +
             $"source {source} FPS  avg app-rendered {renderedFps:0.0} FPS" +
-            (pacing is null ? "" : $"  {pacing}"));
+            (pacing is null ? "" : $"  {pacing}") + (extra is null ? "" : $"  {extra}"));
     }
 
     public void RecordFailure(string reason)

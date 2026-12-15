@@ -25,6 +25,16 @@ public partial class MainWindow : Window
     private double _refreshHz = 60;
     private int _pacingFramesSeen;
     private TimeSpan _positionAtLastFrame;
+    // -Seek stress state for the current file.
+    private int _seekStep;
+    private TimeSpan _seekNextAt;
+    private TimeSpan _seekActionAt;
+    private TimeSpan _seekTarget;
+    private TimeSpan _seekFrom;
+    private bool _seekPending;
+    private bool _seekPaused;
+    private readonly List<double> _seekRecoveriesMs = new();
+    private double _resumeRecoveryMs = -1;
     private readonly DispatcherTimer _timer;
     private readonly StartupOptions _options;
     private readonly string _mediaFolder;
@@ -222,6 +232,12 @@ public partial class MainWindow : Window
                 _pacing.Start(_clock.Elapsed);
                 _pacingFramesSeen = 0;
                 _positionAtLastFrame = playback.Position;
+                _seekStep = 0;
+                _seekPending = false;
+                _seekPaused = false;
+                _seekRecoveriesMs.Clear();
+                _resumeRecoveryMs = -1;
+                _seekNextAt = _clock.Elapsed + SeekPlan.FirstActionAfter;
                 playback.Play();
                 _filePlayTime.Restart();
                 SetStatus("Playing. Source FPS is nominal metadata; app-rendered FPS uses a rolling 2-second window.");
@@ -235,8 +251,10 @@ public partial class MainWindow : Window
                     if (playback.State == MediaPlaybackState.Playing)
                     {
                         _fps.RecordFrame(_clock.Elapsed);
-                        _pacing.RecordFrame(_clock.Elapsed);
+                        var position = playback.Position;
+                        _pacing.RecordFrame(_clock.Elapsed, position);
                         _fileFrames++;
+                        CheckSeekRecovered(position);
                     }
                 }
             };
@@ -286,6 +304,13 @@ public partial class MainWindow : Window
         _refreshHz = FramePacing.PrimaryDisplayRefreshHz();
         _stress.Log($"Display refresh: {_refreshHz:0.##} Hz. Freeze check: fail when no frame arrives for " +
                     $"{StressFreezeTimeout.TotalSeconds:0.#} s while playback advances.");
+        if (_options.Seek)
+        {
+            _stress.Log("Seek stress: per file, after " +
+                        $"{SeekPlan.FirstActionAfter.TotalSeconds:0} s: " +
+                        string.Join(", ", SeekPlan.Actions.Select(a => a.Label)) +
+                        $"; each must show a new frame within {SeekPlan.RecoveryTimeout.TotalSeconds:0} s.");
+        }
         if (_options.LoopDuration is TimeSpan duration)
         {
             _stress.Log($"Loop duration: {duration.TotalMinutes:0.###} minutes ({duration.TotalSeconds:0.###} seconds).");
@@ -363,7 +388,7 @@ public partial class MainWindow : Window
         {
             var seconds = _filePlayTime.Elapsed.TotalSeconds;
             _stress.RecordPass(_filePlayTime.Elapsed, _info?.SourceFps, seconds > 0 ? _fileFrames / seconds : 0,
-                _pacing.Summarize(_info?.SourceFps, _refreshHz));
+                _pacing.Summarize(_info?.SourceFps, _refreshHz), _options.Seek ? SeekSummary() : null);
         }
         else
         {
@@ -409,14 +434,117 @@ public partial class MainWindow : Window
         }
 
         CheckStressFreeze();
+        RunSeekPlan();
         UpdateTelemetry();
+    }
+
+    private string SeekSummary() => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"seek-steps {_seekStep}/{SeekPlan.Actions.Count}  " +
+        $"seek-recovery-max {(_seekRecoveriesMs.Count > 0 ? _seekRecoveriesMs.Max() : 0):0}ms  " +
+        $"resume-recovery {(_resumeRecoveryMs >= 0 ? _resumeRecoveryMs.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : "--")}ms");
+
+    // -Seek: performs the next planned user action, and fails the file when one doesn't show a new frame in time.
+    private void RunSeekPlan()
+    {
+        if (!_options.Seek || _stress is null || _stressFileDone || !_ready || _ended || _playback is not { } playback)
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        if (_seekPending)
+        {
+            if (now - _seekActionAt > SeekPlan.RecoveryTimeout)
+            {
+                var action = SeekPlan.Actions[_seekStep];
+                var message = $"{action.Label} ({_seekTarget:hh\\:mm\\:ss\\.f}): no new frame within " +
+                              $"{SeekPlan.RecoveryTimeout.TotalSeconds:0} s.";
+                ShowFailure(message);
+                CompleteStressFile(message);
+            }
+
+            return;
+        }
+
+        if (_seekStep >= SeekPlan.Actions.Count || now < _seekNextAt || !playback.CanSeek ||
+            playback.Duration <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        var next = SeekPlan.Actions[_seekStep];
+        _pacing.Break();
+        _seekActionAt = now;
+        switch (next.Kind)
+        {
+            case SeekPlan.ActionKind.Seek:
+                _seekTarget = SeekPlan.Target(playback.Duration, next.Fraction);
+                _seekFrom = playback.Position;
+                _filePlayTime.Stop();
+                _positionAtLastFrame = _seekTarget;
+                _seekPending = true;
+                playback.Position = _seekTarget;
+                break;
+            case SeekPlan.ActionKind.Pause:
+                _seekTarget = playback.Position;
+                _filePlayTime.Stop();
+                _seekPaused = true;
+                playback.Pause();
+                _stress.Log($"SEEK  {Path.GetFileName(_stress.CurrentFile)}  {next.Label} at {_seekTarget:hh\\:mm\\:ss\\.f}");
+                _seekNextAt = SeekPlan.NextActionAt(next, now);
+                _seekStep++;
+                break;
+            case SeekPlan.ActionKind.Resume:
+                _seekTarget = playback.Position;
+                _seekPaused = false;
+                _positionAtLastFrame = _seekTarget;
+                _seekPending = true;
+                playback.Play();
+                break;
+        }
+    }
+
+    private void CheckSeekRecovered(TimeSpan position)
+    {
+        if (!_seekPending || _stress is null)
+        {
+            return;
+        }
+
+        var action = SeekPlan.Actions[_seekStep];
+        // A frame queued before the seek can still arrive: ignore frames still at the pre-seek position. (The new
+        // position can land well before the target on formats that seek to the previous keyframe, such as MPEG-TS.)
+        if (action.Kind == SeekPlan.ActionKind.Seek &&
+            (position - _seekFrom).Duration() < TimeSpan.FromSeconds(0.5) &&
+            (position - _seekTarget).Duration() > TimeSpan.FromSeconds(0.5))
+        {
+            return;
+        }
+
+        var now = _clock.Elapsed;
+        var ms = (now - _seekActionAt).TotalMilliseconds;
+        if (action.Kind == SeekPlan.ActionKind.Resume)
+        {
+            _resumeRecoveryMs = ms;
+        }
+        else
+        {
+            _seekRecoveriesMs.Add(ms);
+        }
+
+        _stress.Log($"SEEK  {Path.GetFileName(_stress.CurrentFile)}  {action.Label} to {_seekTarget:hh\\:mm\\:ss\\.f}  " +
+                    $"first frame after {ms:0} ms");
+        _seekPending = false;
+        _filePlayTime.Start();
+        _seekNextAt = SeekPlan.NextActionAt(action, now);
+        _seekStep++;
     }
 
     // Catches video that stops updating while playback carries on, such as a frozen picture after resume
     // or a first frame held while audio plays.
     private void CheckStressFreeze()
     {
-        if (_stress is null || _stressFileDone || !_ready || _ended ||
+        if (_stress is null || _stressFileDone || !_ready || _ended || _seekPending || _seekPaused ||
             _playback is not { State: MediaPlaybackState.Playing } playback)
         {
             return;
