@@ -136,4 +136,35 @@ public sealed class StressTests
             File.Delete(logPath);
         }
     }
+
+    [Theory]
+    [InlineData(new[] { "-Toggle" }, false)]
+    [InlineData(new[] { "-toggle", "-Stress", "-Loop", "10" }, true)]
+    [InlineData(new[] { "-Stress", "-Loop", "10", "-TOGGLE" }, true)]
+    public void ToggleCombinesWithTheOtherArguments(string[] args, bool stress)
+    {
+        var options = StartupOptions.Parse(args);
+
+        Assert.True(options.Toggle);
+        Assert.Equal(stress, options.Stress);
+        Assert.Equal(stress ? TimeSpan.FromMinutes(10) : null, options.LoopDuration);
+        Assert.Empty(options.Warnings);
+    }
+
+    [Fact]
+    public void ToggleIsOffByDefaultAndSwitchesEveryTenSeconds()
+    {
+        Assert.False(StartupOptions.Parse(["-Stress"]).Toggle);
+        Assert.Equal(TimeSpan.FromSeconds(10), StartupOptions.ToggleInterval);
+    }
+
+    [Fact]
+    public void ToggleWorksWithASingleFile()
+    {
+        var options = StartupOptions.Parse(["-Toggle", @"C:\videos\clip.mp4"]);
+
+        Assert.True(options.Toggle);
+        Assert.Equal(@"C:\videos\clip.mp4", options.FilePath);
+        Assert.Empty(options.Warnings);
+    }
 }

@@ -36,6 +36,13 @@ public partial class MainWindow : Window
     private bool _closed;
     private bool _ready;
     private bool _ended;
+    // -Toggle: switches between full screen and window mode every StartupOptions.ToggleInterval.
+    private readonly DispatcherTimer? _toggleTimer;
+    private bool _fullScreen;
+    private int _toggleCount;
+    private WindowStyle _windowedStyle;
+    private ResizeMode _windowedResizeMode;
+    private WindowState _windowedState;
 
     public MainWindow(StartupOptions options, string mediaFolder)
     {
@@ -45,6 +52,13 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => OnTimerTick();
         _timer.Start();
+        if (_options.Toggle)
+        {
+            // Normal priority so a busy render loop can't starve the toggle.
+            _toggleTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = StartupOptions.ToggleInterval };
+            _toggleTimer.Tick += (_, _) => ToggleFullScreen();
+        }
+
         Loaded += async (_, _) =>
         {
             _ = ShowSystemInfoAsync();
@@ -53,6 +67,7 @@ public partial class MainWindow : Window
                 SetStatus(string.Join(" ", _options.Warnings), true);
             }
 
+            _toggleTimer?.Start();
             if (_options.Stress)
             {
                 StartStress();
@@ -62,6 +77,38 @@ public partial class MainWindow : Window
                 await OpenVideoAsync(_options.FilePath);
             }
         };
+    }
+
+    private void ToggleFullScreen()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        if (!_fullScreen)
+        {
+            _windowedStyle = WindowStyle;
+            _windowedResizeMode = ResizeMode;
+            _windowedState = WindowState;
+            // Borderless and maximized covers the whole monitor, taskbar included. The window must leave the
+            // maximized state first, or Windows keeps the old maximized size with the taskbar.
+            WindowState = WindowState.Normal;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowState = WindowState.Normal;
+            WindowStyle = _windowedStyle;
+            ResizeMode = _windowedResizeMode;
+            WindowState = _windowedState;
+        }
+
+        _fullScreen = !_fullScreen;
+        _toggleCount++;
+        _stress?.Log($"Display mode: {(_fullScreen ? "full screen" : "window")} (toggle {_toggleCount}).");
     }
 
     private async Task ShowSystemInfoAsync()
@@ -276,6 +323,12 @@ public partial class MainWindow : Window
         {
             _stress.Log($"Loop duration: {duration.TotalMinutes:0.###} minutes ({duration.TotalSeconds:0.###} seconds).");
         }
+
+        if (_options.Toggle)
+        {
+            _stress.Log($"Toggle: switching between full screen and window mode every {StartupOptions.ToggleInterval.TotalSeconds:0} seconds.");
+        }
+
         foreach (var warning in _options.Warnings)
         {
             _stress.Log("WARNING  " + warning);
@@ -578,6 +631,7 @@ public partial class MainWindow : Window
 
         _closing = true;
         _timer.Stop();
+        _toggleTimer?.Stop();
         IsEnabled = false;
         EndStress("Application closed.", completed: false);
         if (_playback is not null)

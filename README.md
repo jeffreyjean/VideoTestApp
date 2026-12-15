@@ -75,6 +75,7 @@ The app reads videos from a `Media` folder beside `VideoTestApp.exe`. Subfolders
 | `-Stress` | Plays every video in `Media` once, in alphabetical order by path, then exits. |
 | `-Loop` or `-Stress -Loop` | Plays every video repeatedly until you press **Stop** or close the app. `-Loop` automatically enables stress mode. |
 | `-Loop 10` or `-Stress -Loop 10` | Repeats the videos for 10 minutes (600 seconds), then stops and exits, even mid-video. |
+| `-Toggle` | Switches the window between full screen (borderless, covering the taskbar) and window mode every 10 seconds while it plays. Combines with the other arguments, e.g. `-Stress -Loop 10 -Toggle` or `-Toggle clip.mp4`. In stress runs each switch is written to the stress log. |
 
 The optional `-Loop` duration is a positive number of minutes; fractional minutes such as `-Loop 0.5` are supported using a decimal point. The limit measures elapsed time from the start of the stress run, including opening videos and time spent paused. An invalid duration produces a warning and disables looping, so the app runs `-Stress` once instead of looping forever.
 
