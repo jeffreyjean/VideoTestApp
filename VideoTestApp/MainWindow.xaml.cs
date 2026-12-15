@@ -15,9 +15,16 @@ namespace VideoTestApp;
 public partial class MainWindow : Window
 {
     private static readonly TimeSpan StressOpenTimeout = TimeSpan.FromSeconds(30);
+    // A stress file fails when no frame arrives for this long while its playback position keeps advancing.
+    private static readonly TimeSpan StressFreezeTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan StressFreezeMinAdvance = TimeSpan.FromSeconds(1);
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly FrameRateMeter _fps = new(TimeSpan.FromSeconds(2));
+    private readonly FramePacing _pacing = new();
+    private double _refreshHz = 60;
+    private int _pacingFramesSeen;
+    private TimeSpan _positionAtLastFrame;
     private readonly DispatcherTimer _timer;
     private readonly StartupOptions _options;
     private readonly string _mediaFolder;
@@ -212,6 +219,9 @@ public partial class MainWindow : Window
                 VideoDetails.Text = $"{info.Codec}  |  {info.Width} x {info.Height}";
                 SetControls(true);
                 _fps.Reset(_clock.Elapsed);
+                _pacing.Start(_clock.Elapsed);
+                _pacingFramesSeen = 0;
+                _positionAtLastFrame = playback.Position;
                 playback.Play();
                 _filePlayTime.Restart();
                 SetStatus("Playing. Source FPS is nominal metadata; app-rendered FPS uses a rolling 2-second window.");
@@ -225,6 +235,7 @@ public partial class MainWindow : Window
                     if (playback.State == MediaPlaybackState.Playing)
                     {
                         _fps.RecordFrame(_clock.Elapsed);
+                        _pacing.RecordFrame(_clock.Elapsed);
                         _fileFrames++;
                     }
                 }
@@ -272,6 +283,9 @@ public partial class MainWindow : Window
         _stress = new StressRun(files, _options.Loop, StressRun.CreateLogPath());
         _stressElapsed.Restart();
         StressLogPath = _stress.LogPath;
+        _refreshHz = FramePacing.PrimaryDisplayRefreshHz();
+        _stress.Log($"Display refresh: {_refreshHz:0.##} Hz. Freeze check: fail when no frame arrives for " +
+                    $"{StressFreezeTimeout.TotalSeconds:0.#} s while playback advances.");
         if (_options.LoopDuration is TimeSpan duration)
         {
             _stress.Log($"Loop duration: {duration.TotalMinutes:0.###} minutes ({duration.TotalSeconds:0.###} seconds).");
@@ -348,7 +362,8 @@ public partial class MainWindow : Window
         if (failure is null)
         {
             var seconds = _filePlayTime.Elapsed.TotalSeconds;
-            _stress.RecordPass(_filePlayTime.Elapsed, _info?.SourceFps, seconds > 0 ? _fileFrames / seconds : 0);
+            _stress.RecordPass(_filePlayTime.Elapsed, _info?.SourceFps, seconds > 0 ? _fileFrames / seconds : 0,
+                _pacing.Summarize(_info?.SourceFps, _refreshHz));
         }
         else
         {
@@ -393,7 +408,38 @@ public partial class MainWindow : Window
             CompleteStressFile(message);
         }
 
+        CheckStressFreeze();
         UpdateTelemetry();
+    }
+
+    // Catches video that stops updating while playback carries on, such as a frozen picture after resume
+    // or a first frame held while audio plays.
+    private void CheckStressFreeze()
+    {
+        if (_stress is null || _stressFileDone || !_ready || _ended ||
+            _playback is not { State: MediaPlaybackState.Playing } playback)
+        {
+            return;
+        }
+
+        var position = playback.Position;
+        if (_pacing.FrameCount != _pacingFramesSeen)
+        {
+            _pacingFramesSeen = _pacing.FrameCount;
+            _positionAtLastFrame = position;
+            return;
+        }
+
+        var stalled = _clock.Elapsed - _pacing.LastActivity;
+        var advanced = position - _positionAtLastFrame;
+        if (stalled > StressFreezeTimeout && advanced > StressFreezeMinAdvance)
+        {
+            var what = _pacing.FrameCount == 0 ? "no first frame" : "no new frame";
+            var message = $"Video froze: {what} for {stalled.TotalSeconds:0.0} s while playback advanced " +
+                          $"{advanced.TotalSeconds:0.0} s (position {position:hh\\:mm\\:ss\\.f}).";
+            ShowFailure(message);
+            CompleteStressFile(message);
+        }
     }
 
     private bool TryEndTimedStress()
