@@ -18,6 +18,7 @@ public partial class MainWindow : Window
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly FrameRateMeter _fps = new(TimeSpan.FromSeconds(2));
+    private readonly DisplayModeMeter _modes = new();
     private readonly DispatcherTimer _timer;
     private readonly StartupOptions _options;
     private readonly string _mediaFolder;
@@ -110,6 +111,7 @@ public partial class MainWindow : Window
         }
 
         _fullScreen = !_fullScreen;
+        _modes.SetFullScreen(_fullScreen, _clock.Elapsed);
         _toggleCount++;
         _stress?.Log($"Display mode: {(_fullScreen ? "full screen" : "window")} (toggle {_toggleCount}).");
     }
@@ -299,6 +301,7 @@ public partial class MainWindow : Window
                     {
                         _fps.RecordFrame(_clock.Elapsed);
                         _fileFrames++;
+                        _modes.RecordFrame(_clock.Elapsed);
                     }
                 }
             };
@@ -403,6 +406,7 @@ public partial class MainWindow : Window
 
         _stressFileDone = false;
         _fileFrames = 0;
+        _modes.Reset();
         _filePlayTime.Reset();
         _stressFileStartedAt = _clock.Elapsed;
         var open = OpenVideoAsync(next);
@@ -427,7 +431,8 @@ public partial class MainWindow : Window
         if (failure is null)
         {
             var seconds = _filePlayTime.Elapsed.TotalSeconds;
-            _stress.RecordPass(_filePlayTime.Elapsed, _info?.SourceFps, seconds > 0 ? _fileFrames / seconds : 0);
+            _stress.RecordPass(_filePlayTime.Elapsed, _info?.SourceFps, seconds > 0 ? _fileFrames / seconds : 0,
+                _options.Toggle ? _modes : null);
         }
         else
         {

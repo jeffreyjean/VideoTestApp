@@ -75,7 +75,7 @@ The app reads videos from a `Media` folder beside `VideoTestApp.exe`. Subfolders
 | `-Stress` | Plays every video in `Media` once, in alphabetical order by path, then exits. |
 | `-Loop` or `-Stress -Loop` | Plays every video repeatedly until you press **Stop** or close the app. `-Loop` automatically enables stress mode. |
 | `-Loop 10` or `-Stress -Loop 10` | Repeats the videos for 10 minutes (600 seconds), then stops and exits, even mid-video. |
-| `-Toggle` | Switches between full-screen video and window mode every 10 seconds while it plays. Full screen is borderless, covers the taskbar and shows only the video on black, like a player: the header, controls, system information, status bar and stats overlay are hidden until the next switch back to window mode. Combines with the other arguments, e.g. `-Stress -Loop 10 -Toggle` or `-Toggle clip.mp4`. In stress runs each switch is written to the stress log. |
+| `-Toggle` | Switches between full-screen video and window mode every 10 seconds while it plays. Full screen is borderless, covers the taskbar and shows only the video on black, like a player: the header, controls, system information, status bar and stats overlay are hidden until the next switch back to window mode. Combines with the other arguments, e.g. `-Stress -Loop 10 -Toggle` or `-Toggle clip.mp4`. In stress runs each switch is written to the stress log, and each PASS line reports FPS per display mode and the worst frame gap after a switch (see [Stress log](#stress-log)). |
 
 The optional `-Loop` duration is a positive number of minutes; fractional minutes such as `-Loop 0.5` are supported using a decimal point. The limit measures elapsed time from the start of the stress run, including opening videos and time spent paused. An invalid duration produces a warning and disables looping, so the app runs `-Stress` once instead of looping forever.
 
@@ -108,6 +108,7 @@ Each run writes a live log to `%TEMP%\VideoTestApp\Stress_<timestamp>.log`, and 
 - The file list
 - Each file with `PASS` or `FAIL`
 - Played duration, source FPS, and average app-rendered FPS
+- With `-Toggle`: app-rendered FPS in window and in full screen, the number of switches, and the longest frame gap in the second after a switch (`switch-gap-max`). Each frame interval counts toward the mode the previous frame was shown in.
 - Failure reasons
 - Per-pass totals and a final summary
 
@@ -117,6 +118,12 @@ Each run writes a live log to `%TEMP%\VideoTestApp\Stress_<timestamp>.log`, and 
 2026-11-11 11:40:12.561  Pass 1, file 2/2: C:\...\Media\av1_4k60.mkv
 2026-11-11 11:40:13.020  FAIL  av1_4k60.mkv  Windows playback failed: UnsupportedMediaFormat ...
 2026-11-11 11:40:13.051  Pass 1 complete: 1 passed, 1 failed.
+```
+
+With `-Toggle`, PASS lines end with the per-mode fields:
+
+```text
+2026-12-16 11:06:39.963  PASS  clip.mkv  played 59.2s  source 23.976 FPS  avg app-rendered 23.9 FPS  window 23.9 FPS  full screen 23.9 FPS  switches 5  switch-gap-max 118ms
 ```
 
 ## Test

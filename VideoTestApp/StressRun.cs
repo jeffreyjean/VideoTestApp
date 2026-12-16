@@ -64,13 +64,16 @@ public sealed class StressRun : IDisposable
         return CurrentFile;
     }
 
-    public void RecordPass(TimeSpan played, double? sourceFps, double renderedFps)
+    public void RecordPass(TimeSpan played, double? sourceFps, double renderedFps, DisplayModeMeter? modes = null)
     {
         TotalPassed++;
         _passPassed++;
         var source = sourceFps is double fps ? fps.ToString("0.###") : "--";
+        var toggle = modes is null ? "" :
+            $"  window {modes.WindowFps:0.0} FPS  full screen {modes.FullScreenFps:0.0} FPS  " +
+            $"switches {modes.Switches}  switch-gap-max {modes.MaxSwitchGap.TotalMilliseconds:0}ms";
         Log($"PASS  {Path.GetFileName(CurrentFile)}  played {played.TotalSeconds:0.0}s  " +
-            $"source {source} FPS  avg app-rendered {renderedFps:0.0} FPS");
+            $"source {source} FPS  avg app-rendered {renderedFps:0.0} FPS{toggle}");
     }
 
     public void RecordFailure(string reason)
