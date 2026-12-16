@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private WindowStyle _windowedStyle;
     private ResizeMode _windowedResizeMode;
     private WindowState _windowedState;
+    private Brush? _windowedBackground;
 
     public MainWindow(StartupOptions options, string mediaFolder)
     {
@@ -96,11 +97,13 @@ public partial class MainWindow : Window
             WindowState = WindowState.Normal;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
+            ShowVideoOnly(true);
             WindowState = WindowState.Maximized;
         }
         else
         {
             WindowState = WindowState.Normal;
+            ShowVideoOnly(false);
             WindowStyle = _windowedStyle;
             ResizeMode = _windowedResizeMode;
             WindowState = _windowedState;
@@ -109,6 +112,29 @@ public partial class MainWindow : Window
         _fullScreen = !_fullScreen;
         _toggleCount++;
         _stress?.Log($"Display mode: {(_fullScreen ? "full screen" : "window")} (toggle {_toggleCount}).");
+    }
+
+    // Full screen shows only the video, like a player: every panel, the stats overlay and the margins go away.
+    private void ShowVideoOnly(bool videoOnly)
+    {
+        var visibility = videoOnly ? Visibility.Collapsed : Visibility.Visible;
+        HeaderPanel.Visibility = visibility;
+        InfoPanel.Visibility = visibility;
+        ControlsPanel.Visibility = visibility;
+        StatusPanel.Visibility = visibility;
+        StatsOverlay.Visibility = visibility;
+        InfoColumn.Width = videoOnly ? new GridLength(0) : new GridLength(305);
+        RootGrid.Margin = new Thickness(videoOnly ? 0 : 18);
+        VideoBorder.CornerRadius = new CornerRadius(videoOnly ? 0 : 6);
+        if (videoOnly)
+        {
+            _windowedBackground = Background;
+            Background = Brushes.Black;
+        }
+        else
+        {
+            Background = _windowedBackground;
+        }
     }
 
     private async Task ShowSystemInfoAsync()
